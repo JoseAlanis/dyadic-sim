@@ -33,6 +33,7 @@ coverage.xml
 
 # Sessions and derived outputs: heavy and regenerable.
 data/*
+session_*/
 result/
 
 # Local working notes.

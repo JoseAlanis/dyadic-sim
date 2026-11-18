@@ -176,11 +176,11 @@ def test_every_recorded_utterance_is_sent_once_in_the_order_spoken(sessions_dir,
 
 
 def test_a_resumed_session_uses_its_saved_opening(sessions_dir, agents):
-    session = _dyad().run(n_turns=1)
-    meta_path = session.session_dir / "metadata.json"
-    meta = json.loads(meta_path.read_text())
-    meta["initial_patient_prompt"] = "Saved opening."
-    meta_path.write_text(json.dumps(meta))
+    # Legacy records have no call journal; their saved opening remains the
+    # source of truth when recording starts on continuation.
+    directory = _write_record(sessions_dir / "session_saved_opening", GENERATION_VERSION,
+                              opening="Saved opening.")
+    session = resume_session(directory.name)
 
     _dyad(session_id=session.session_id).run(n_turns=1)
 

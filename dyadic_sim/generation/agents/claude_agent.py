@@ -16,6 +16,8 @@ from dyadic_sim.generation.agents.base_agent import AgentResponse, BaseAgent, Me
 class ClaudeAgent(BaseAgent):
     """Agent backed by Anthropic's Claude API."""
 
+    provider = "anthropic"
+
     def __init__(self, model: str, role: str):
         super().__init__(model, role)
         api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -33,22 +35,13 @@ class ClaudeAgent(BaseAgent):
         max_tokens: int = 512,
         temperature: float = 0.7,
     ) -> AgentResponse:
-        # Anthropic's API takes system separately from messages
-        # and requires user/assistant alternation
-        formatted = [
-            {"role": msg.role, "content": msg.content}
-            for msg in messages
-            # Anthropic does not accept "system" in the messages list
-            if msg.role in ("user", "assistant")
-        ]
+        return self.complete_request(self.render_request(
+            system_prompt, messages, max_tokens, temperature,
+        ))
 
-        response = self._client.messages.create(
-            model=self.model,
-            system=system_prompt,
-            messages=formatted,
-            max_tokens=max_tokens,
-            temperature=temperature,
-        )
+    def complete_request(self, request: dict) -> AgentResponse:
+        """Send a rendered request unchanged; credentials stay in the client."""
+        response = self._client.messages.create(**request)
 
         return AgentResponse(
             content=response.content[0].text,

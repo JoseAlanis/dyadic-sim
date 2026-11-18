@@ -48,7 +48,7 @@ def build_therapist_context(
     Returns:
         (system_prompt, messages) ready to pass to agent.complete()
     """
-    utterances = _conversation(opening, history) + [(PATIENT, patient_turn)]
+    utterances = _conversation(opening, history, HISTORY_WINDOW) + [(PATIENT, patient_turn)]
     return prior.build_system_prompt(), _as_messages(utterances, own=THERAPIST)
 
 
@@ -69,18 +69,20 @@ def build_patient_context(
     Returns:
         (system_prompt, messages) ready to pass to agent.complete()
     """
-    utterances = _conversation(opening, history)
+    utterances = _conversation(opening, history, HISTORY_WINDOW)
     return prior.build_system_prompt(), _as_messages(utterances, own=PATIENT)
 
 
-def _conversation(opening: str, history: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def _conversation(
+    opening: str, history: list[tuple[str, str]], window: int | None = None,
+) -> list[tuple[str, str]]:
     """(speaker, text) in the order spoken, windowed by HISTORY_WINDOW.
 
     A transcript row holds a patient line and the therapist's reply to it; the
     opening precedes the first row. A window drops whole rows from the start,
     and the opening with them once any row is dropped.
     """
-    kept = history if HISTORY_WINDOW is None else history[-HISTORY_WINDOW:]
+    kept = history if window is None else history[-window:]
     utterances = [] if len(kept) < len(history) else [(THERAPIST, opening)]
     for patient_text, therapist_text in kept:
         utterances += [(PATIENT, patient_text), (THERAPIST, therapist_text)]
@@ -100,3 +102,14 @@ def _as_messages(utterances: list[tuple[str, str]], own: str) -> list[Message]:
         for i, (speaker, text) in enumerate(utterances)
         if text or i == last
     ]
+
+
+def recorded_messages(
+    opening: str, history: list[tuple[str, str]], role: str,
+    window: int | None, patient_turn: str | None = None,
+) -> list[Message]:
+    """Use a saved history window and the same role mapping as normal generation."""
+    utterances = _conversation(opening, history, window)
+    if patient_turn is not None:
+        utterances.append((PATIENT, patient_turn))
+    return _as_messages(utterances, own=role)

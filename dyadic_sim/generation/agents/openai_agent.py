@@ -15,6 +15,8 @@ from dyadic_sim.generation.agents.base_agent import AgentResponse, BaseAgent, Me
 class OpenAIAgent(BaseAgent):
     """Agent backed by OpenAI's API."""
 
+    provider = "openai"
+
     def __init__(self, model: str, role: str):
         super().__init__(model, role)
         api_key = os.getenv("OPENAI_API_KEY")
@@ -32,17 +34,13 @@ class OpenAIAgent(BaseAgent):
         max_tokens: int = 512,
         temperature: float = 0.7,
     ) -> AgentResponse:
-        formatted = [{"role": "system", "content": system_prompt}]
-        for msg in messages:
-            if msg.role in ("user", "assistant"):
-                formatted.append({"role": msg.role, "content": msg.content})
+        return self.complete_request(self.render_request(
+            system_prompt, messages, max_tokens, temperature,
+        ))
 
-        response = self._client.chat.completions.create(
-            model=self.model,
-            messages=formatted,
-            max_tokens=max_tokens,
-            temperature=temperature,
-        )
+    def complete_request(self, request: dict) -> AgentResponse:
+        """Send a rendered request unchanged; credentials stay in the client."""
+        response = self._client.chat.completions.create(**request)
 
         return AgentResponse(
             content=response.choices[0].message.content,

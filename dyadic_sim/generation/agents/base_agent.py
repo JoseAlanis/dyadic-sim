@@ -35,6 +35,8 @@ class BaseAgent(ABC):
     by the simulation layer and injected into the context each turn.
     """
 
+    provider = "custom"
+
     def __init__(self, model: str, role: str):
         """
         Args:
@@ -65,9 +67,50 @@ class BaseAgent(ABC):
             AgentResponse with content and usage metadata
         """
 
+    def render_request(
+        self, system_prompt: str, messages: list[Message],
+        max_tokens: int = 512, temperature: float = 0.7,
+    ) -> dict:
+        """Render only model inputs, never transport settings or credentials.
+
+        Provider wrappers send this exact payload. Keeping rendering separate
+        from sending lets the journal commit the request before the API call.
+        """
+        return render_request(self.model, self.provider, system_prompt, messages,
+                              max_tokens, temperature)
+
+    def complete_request(self, request: dict) -> AgentResponse:
+        """Compatibility adapter for custom agents implementing only complete()."""
+        if "seed" in request:
+            raise ValueError("Custom agents must implement complete_request to support seeds")
+        messages = request["messages"]
+        return self.complete(
+            system_prompt=messages[0]["content"],
+            messages=[Message(**m) for m in messages[1:]],
+            max_tokens=request["max_tokens"], temperature=request["temperature"],
+        )
+
     @abstractmethod
     def is_available(self) -> bool:
         """Check whether the model / provider is reachable."""
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(model={self.model}, role={self.role})"
+
+
+def render_request(
+    model: str, provider: str, system_prompt: str, messages: list[Message],
+    max_tokens: int, temperature: float,
+) -> dict:
+    """Pure provider rendering shared by live agents and journal validation."""
+    formatted = [
+        {"role": msg.role, "content": msg.content} for msg in messages
+        if provider in {"ollama", "custom"} or msg.role in {"user", "assistant"}
+    ]
+    request = {"model": model, "messages": formatted,
+               "max_tokens": max_tokens, "temperature": temperature}
+    if provider == "anthropic":
+        request["system"] = system_prompt
+    else:
+        request["messages"] = [{"role": "system", "content": system_prompt}, *formatted]
+    return request

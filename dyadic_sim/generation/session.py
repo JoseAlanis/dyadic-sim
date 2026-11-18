@@ -26,6 +26,7 @@ from reportlab.platypus import (
     Spacer,
 )
 
+from dyadic_sim.generation.record_io import atomic_json, atomic_text
 from dyadic_sim.generation.utterance import GENERATION_VERSION
 
 SESSIONS_DIR = Path("data/sessions")
@@ -76,6 +77,7 @@ class Session:
             initial_patient_prompt: str | None = None,
             generation_version: int | None = GENERATION_VERSION,
             patient_prompt_source: str | None = None,
+            sessions_dir: Path | None = None,
     ):
         self.session_id = session_id
         self.therapist_model = therapist_model
@@ -99,7 +101,9 @@ class Session:
         self.transcript: list[TurnRecord] = []
         self.created_at = datetime.now(UTC).replace(tzinfo=None).isoformat()
 
-        self.session_dir = SESSIONS_DIR / session_id
+        if Path(session_id).name != session_id or session_id in {".", ".."}:
+            raise ValueError("Invalid session identifier")
+        self.session_dir = (sessions_dir if sessions_dir is not None else SESSIONS_DIR) / session_id
         self.session_dir.mkdir(parents=True, exist_ok=True)
 
         self._transcript_path = self.session_dir / "transcript.jsonl"
@@ -133,9 +137,8 @@ class Session:
         Returns:
             The TurnRecord appended to the transcript
         """
-        self.turn_count += 1
         record = TurnRecord(
-            turn=self.turn_count,
+            turn=self.turn_count + 1,
             therapist_text=therapist_text,
             patient_text=patient_text,
             therapist_model=self.therapist_model,
@@ -146,11 +149,13 @@ class Session:
             therapist_text_raw=therapist_text_raw,
             patient_text_raw=patient_text_raw,
         )
+        # Commit the transcript atomically; a crash cannot leave a torn JSONL row.
+        rows = [*self.transcript, record]
+        atomic_text(self._transcript_path, "".join(
+            json.dumps(row.to_dict(), ensure_ascii=False) + "\n" for row in rows
+        ))
         self.transcript.append(record)
-
-        # Append to JSONL file immediately (survive crashes)
-        with open(self._transcript_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record.to_dict(), ensure_ascii=False) + "\n")
+        self.turn_count = record.turn
 
         # Also update the human-readable PDF transcript.
         self.save_pdf_transcript()
@@ -315,7 +320,7 @@ class Session:
             "turn_count": self.turn_count,
             "created_at": self.created_at,
             "updated_at": datetime.now(UTC).replace(tzinfo=None).isoformat(),
-            "pdf_transcript_path": str(self._pdf_path),
+            "pdf_transcript_path": self._pdf_path.name,
         }
 
         if self.generation_version is None:
@@ -325,8 +330,7 @@ class Session:
             merged.update(extra)
         meta = merged
 
-        with open(self._metadata_path, "w", encoding="utf-8") as f:
-            json.dump(meta, f, indent=2, ensure_ascii=False)
+        atomic_json(self._metadata_path, meta)
 
     def get_history(self) -> list[tuple[str, str]]:
         """
@@ -370,6 +374,7 @@ def new_session(
     patient_id: str | None = None,
     conversation_language: str = "en",
     initial_patient_prompt: str | None = None,
+    sessions_dir: Path | None = None,
 ) -> Session:
     """Create a new session with a fresh ID."""
     session_id = f"session_{datetime.now(UTC).replace(tzinfo=None).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
@@ -385,18 +390,21 @@ def new_session(
         patient_id=patient_id,
         conversation_language=conversation_language,
         initial_patient_prompt=initial_patient_prompt,
+        sessions_dir=sessions_dir,
     )
 
     session.save_metadata()
     return session
 
 
-def resume_session(session_id: str) -> Session:
+def resume_session(session_id: str, sessions_dir: Path | None = None) -> Session:
     """
     Resume an existing session from its directory.
     Replays the transcript to restore turn_count and history.
     """
-    session_dir = SESSIONS_DIR / session_id
+    if Path(session_id).name != session_id or session_id in {".", ".."}:
+        raise ValueError("Invalid session identifier")
+    session_dir = (sessions_dir if sessions_dir is not None else SESSIONS_DIR) / session_id
     if not session_dir.exists():
         raise FileNotFoundError(f"Session not found: {session_id}")
 
@@ -417,6 +425,7 @@ def resume_session(session_id: str) -> Session:
         initial_patient_prompt=meta.get("initial_patient_prompt"),
         generation_version=meta.get("generation_version"),
         patient_prompt_source=meta.get("patient_prompt_source"),
+        sessions_dir=sessions_dir,
     )
 
     # Replay transcript
@@ -430,6 +439,8 @@ def resume_session(session_id: str) -> Session:
                     record = TurnRecord(
                         **{k: v for k, v in data.items() if k in _TURN_FIELDS}
                     )
+                    if record.turn != session.turn_count + 1:
+                        raise ValueError("Transcript turns are missing or out of order")
                     session.transcript.append(record)
                     session.turn_count = record.turn
 

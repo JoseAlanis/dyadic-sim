@@ -50,15 +50,23 @@ def build_agent(model: str, role: str, config_path: str | None = None) -> BaseAg
     registry = _load_registry(config_path)
     provider = _infer_provider(model, registry)
 
+    return build_recorded_agent(model, role, provider, registry=registry)
+
+
+def build_recorded_agent(
+    model: str, role: str, provider: str, *, registry: dict | None = None,
+) -> BaseAgent:
+    """Use the recorded provider, with credentials/endpoints configured locally.
+
+    A model need not remain in the registry to replay its recorded requests.
+    Only the local provider's current endpoint configuration is consulted.
+    """
     if provider == "ollama":
-        base_url = registry["providers"]["ollama"].get("base_url")
+        registry = _load_registry() if registry is None else registry
+        base_url = registry.get("providers", {}).get("ollama", {}).get("base_url")
         return LocalAgent(model=model, role=role, base_url=base_url)
-
-    elif provider == "anthropic":
+    if provider == "anthropic":
         return ClaudeAgent(model=model, role=role)
-
-    elif provider == "openai":
+    if provider == "openai":
         return OpenAIAgent(model=model, role=role)
-
-    else:
-        raise ValueError(f"Unknown provider '{provider}' for model '{model}'.")
+    raise ValueError(f"Unsupported recorded provider: {provider!r}")

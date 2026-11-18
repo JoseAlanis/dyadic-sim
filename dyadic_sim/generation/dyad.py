@@ -1,8 +1,12 @@
+import json
+from pathlib import Path
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from dyadic_sim.generation.agents.agent_factory import build_agent
+from dyadic_sim.generation import turn_manager
+from dyadic_sim.generation.agents.agent_factory import build_agent, build_recorded_agent
 from dyadic_sim.generation.agents.base_agent import BaseAgent
 from dyadic_sim.generation.opening import opening_utterance
 from dyadic_sim.generation.priors.patient_prior import PatientPrior, build_patient_prior
@@ -10,15 +14,12 @@ from dyadic_sim.generation.priors.therapist_prior import (
     TherapistPrior,
     build_therapist_prior,
 )
+from dyadic_sim.generation.records import RecordError, SessionRecords
 from dyadic_sim.generation.session import (
     Session,
     check_continuable,
     new_session,
     resume_session,
-)
-from dyadic_sim.generation.turn_manager import (
-    build_patient_context,
-    build_therapist_context,
 )
 from dyadic_sim.generation.utterance import clean_utterance
 
@@ -42,23 +43,43 @@ class Dyad:
         session_id: str | None = None,
         patient_id: str | None = None,
         patient_prior: PatientPrior | None = None,
+        sessions_dir: Path | None = None,
     ):
-        # A saved session is checked before anything is built, written or sent:
-        # one from another generator version, or one whose patient prompt the
-        # caller cannot rebuild, must not grow (dyadic_sim/generation/session.py,
-        # check_continuable).
         resumed = None
+        self.records: SessionRecords | None = None
         if session_id:
-            resumed = resume_session(session_id)
-            check_continuable(resumed, prior_supplied=patient_prior is not None)
+            resumed = resume_session(session_id, sessions_dir=sessions_dir)
+            record_dir = resumed.session_dir / "records"
+            metadata = json.loads(resumed._metadata_path.read_text(encoding="utf-8"))
+            if record_dir.exists() or "record_schema_version" in metadata:
+                self.records = SessionRecords.load(resumed.session_dir)
+                # Stored rendered priors replace source YAMLs, including supplied
+                # graph profiles. The small prior objects only track diagnostics.
+                self.records.reconcile(resumed)
+                check_continuable(resumed, prior_supplied=bool(resumed.patient_prompt_source))
+            else:
+                # Legacy sessions remain readable and retain their original
+                # continuation checks; recording begins at the next new call.
+                check_continuable(resumed, prior_supplied=patient_prior is not None)
 
-        # Build priors
-        self.therapist_prior: TherapistPrior = build_therapist_prior(orientation)
-        self.patient_prior: PatientPrior = patient_prior or build_patient_prior(case_name)
+        if self.records is not None:
+            self.therapist_prior = TherapistPrior(orientation=resumed.orientation)
+            self.patient_prior = PatientPrior(case_name=resumed.case_name)
+            therapist_model, patient_model = resumed.therapist_model, resumed.patient_model
+        else:
+            self.therapist_prior = build_therapist_prior(orientation)
+            self.patient_prior = patient_prior or build_patient_prior(case_name)
 
         # Build agents
-        self.therapist_agent: BaseAgent = build_agent(therapist_model, "therapist")
-        self.patient_agent: BaseAgent = build_agent(patient_model, "patient")
+        def agent_for(model: str, role: str) -> BaseAgent:
+            if self.records is not None:
+                provider = self.records.manifest["agents"][role]["provider"]
+                if provider != "custom":
+                    return build_recorded_agent(model, role, provider)
+            return build_agent(model, role)
+
+        self.therapist_agent = agent_for(therapist_model, "therapist")
+        self.patient_agent = agent_for(patient_model, "patient")
 
         # Session (new or resumed). A resumed record is taken as saved: its
         # opening, symptoms and version are never back-filled from the current
@@ -79,16 +100,34 @@ class Dyad:
                 patient_id=patient_id,
                 conversation_language="en",
                 initial_patient_prompt=opening_utterance(),
+                sessions_dir=sessions_dir,
             )
             if patient_prior is not None:
                 # Marks the record so a plain resume cannot rebuild it from case_name.
                 self.session.patient_prompt_source = "supplied"
                 self.session.save_metadata({"patient_prompt_source": "supplied"})
 
-    def run(self, n_turns: int = 10, max_tokens: int = 300) -> Session:
+        if self.records is None:
+            self.records = SessionRecords.create(
+                self.session, {"patient": self.patient_agent, "therapist": self.therapist_agent},
+                {"patient": self.patient_prior.build_system_prompt(),
+                 "therapist": self.therapist_prior.build_system_prompt()},
+                turn_manager.HISTORY_WINDOW,
+            )
+        for role, agent in (("patient", self.patient_agent), ("therapist", self.therapist_agent)):
+            spec = self.records.manifest["agents"][role]
+            if agent.provider != spec["provider"] or agent.model != spec["model"]:
+                raise RecordError("Configured provider differs from the saved session")
+
+    def run(self, n_turns: int = 10, max_tokens: int = 300,
+            temperature: float = 0.7, seed: int | None = None,
+            show_transcript: bool = False) -> Session:
         """
         Run the dyadic exchange for n_turns turns.
         """
+        if type(n_turns) is not int or n_turns < 0:
+            raise ValueError("n_turns must be a nonnegative integer")
+        self.records.configure(max_tokens, temperature, seed)
         console.rule(f"[bold]Session: {self.session.session_id}[/bold]")
         console.print(
             f"Therapist: [cyan]{self.therapist_agent.model}[/cyan]  |  "
@@ -97,9 +136,6 @@ class Dyad:
             f"Orientation: [green]{self.therapist_prior.orientation}[/green]"
         )
         console.rule()
-
-        # The opening as saved with the session, not as the code now words it.
-        opening = self.session.initial_patient_prompt
 
         start_turn = self.session.turn_count + 1
 
@@ -112,17 +148,8 @@ class Dyad:
 
             # The patient answers the opening on the first turn and the
             # therapist's latest line afterwards; both are the end of `history`.
-            patient_system, patient_messages = build_patient_context(
-                prior=self.patient_prior,
-                opening=opening,
-                history=history,
-            )
-
-            patient_response = self.patient_agent.complete(
-                system_prompt=patient_system,
-                messages=patient_messages,
-                max_tokens=max_tokens,
-            )
+            patient_request = self.records.render_turn("patient", history)
+            patient_response = self.records.complete(self.patient_agent, turn_num, patient_request)
             patient_text_raw = patient_response.content.strip()
             patient_text = clean_utterance(patient_text_raw)
 
@@ -136,26 +163,18 @@ class Dyad:
                 )
                 self.patient_prior.symptom_discussion.started = False
 
-            _print_turn("Patient", patient_text, "magenta")
+            if show_transcript:
+                _print_turn("Patient", patient_text, "magenta")
 
             # --- Therapist turn ---
 
-            therapist_system, therapist_messages = build_therapist_context(
-                prior=self.therapist_prior,
-                opening=opening,
-                history=history,
-                patient_turn=patient_text,
-            )
-
-            therapist_response = self.therapist_agent.complete(
-                system_prompt=therapist_system,
-                messages=therapist_messages,
-                max_tokens=max_tokens,
-            )
+            therapist_request = self.records.render_turn("therapist", history, patient_text)
+            therapist_response = self.records.complete(self.therapist_agent, turn_num, therapist_request)
             therapist_text_raw = therapist_response.content.strip()
             therapist_text = clean_utterance(therapist_text_raw)
 
-            _print_turn("Therapist", therapist_text, "cyan")
+            if show_transcript:
+                _print_turn("Therapist", therapist_text, "cyan")
 
             # --- Record turn ---
 
