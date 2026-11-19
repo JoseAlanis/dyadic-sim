@@ -45,12 +45,16 @@ def write_turn_csv(result: dict[str, Any], path: str | Path) -> Path:
         "context_synthesized",
         "input_compacted",
     ]
+    if result.get("source_kind") == "external":
+        fields += ["source_dataset", "origin"]
     temporary = output.with_suffix(output.suffix + ".tmp")
     with temporary.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({"session_id": result.get("session_id"), **row})
+            labels = ({"source_dataset": result["source_dataset"], "origin": result["origin"]}
+                      if result.get("source_kind") == "external" else {})
+            writer.writerow({"session_id": result.get("session_id"), **row, **labels})
     temporary.replace(output)
     return output
 
@@ -59,6 +63,9 @@ def write_directory_summary(results: list[dict[str, Any]], path: str | Path) -> 
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
     fields = ["session_id", "patient_id", "topic", "raw_score", "rounded_score", "source_turn"]
+    labelled = any(result.get("source_kind") == "external" for result in results)
+    if labelled:
+        fields += ["source_dataset", "origin"]
     with output.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
@@ -72,6 +79,8 @@ def write_directory_summary(results: list[dict[str, Any]], path: str | Path) -> 
                         "raw_score": aggregate.get("raw_session_score"),
                         "rounded_score": aggregate.get("rounded_session_score"),
                         "source_turn": aggregate.get("source_turn"),
+                        **({"source_dataset": result.get("source_dataset", "dyadic-sim"),
+                            "origin": result.get("origin", "synthetic")} if labelled else {}),
                     }
                 )
     return output

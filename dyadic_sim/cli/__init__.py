@@ -13,6 +13,8 @@ import runpy
 import sys
 
 COMMANDS = {
+    "import-dataset": "dyadic_sim.cli.import_dataset",
+    "analyze-transcripts": "dyadic_sim.cli.analyze_transcripts",
     "run": "dyadic_sim.cli.run",
     "run-symptom-experiments": "dyadic_sim.cli.run_symptom_experiments",
     "run-graph-experiment": "dyadic_sim.cli.run_graph_experiment",

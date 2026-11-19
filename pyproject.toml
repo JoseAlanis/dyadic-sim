@@ -33,7 +33,7 @@ explicit = true
 dyadic-sim = "dyadic_sim.cli:main"
 
 [tool.hatch.build.targets.sdist]
-include = ["dyadic_sim", "config", "tests", "README.md", "LICENSE", "CITATION.cff"]
+include = ["dyadic_sim", "config", "tests", "README.md", "EXTERNAL_DATASETS.md", "LICENSE", "CITATION.cff"]
 
 # Bundled defaults: config/ (models, priors, *.example.yaml) ships inside the
 # wheel; a user's <root>/config/ overrides it file by file. Files go through the

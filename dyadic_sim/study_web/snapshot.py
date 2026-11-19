@@ -22,6 +22,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from dyadic_sim.core.external_sessions import external_utterances
+
 PREPROCESSING = "verbatim-v1"
 
 
@@ -59,6 +61,14 @@ def dialogue(meta: dict, rows: list[dict]) -> tuple[list[dict], list[dict], dict
         sources.append({"id": uid, **source})
         if not text.strip():
             notes["empty_utterances"].append(uid)
+
+    if meta.get("source_kind") == "external":
+        for index, item in enumerate(external_utterances(meta, rows)):
+            add(item["speaker"], item["text"], item["turn"],
+                {"row": index, "field": f"{item['speaker']}_text",
+                 "source_utterance_id": item["utterance_id"]})
+        notes["opener"] = "source_transcript" if shown[0]["speaker"] == "therapist" else "missing"
+        return shown, sources, notes
 
     opener = meta.get("initial_patient_prompt")
     if isinstance(opener, str) and opener.strip():

@@ -91,6 +91,22 @@ checkpoint (after translation to German, the language the rater expects), and
 ratings are aggregated per session. Pin checkpoints with `--model-revision` and
 `--translator-revision`; unpinned runs record the revision they resolved.
 
+## Import external datasets
+
+CACTUS, MAGneT, Graph2Counsel and AnnoMI can be imported as source-labelled
+session directories, preserving dialogue order and source annotations:
+
+```bash
+uv run dyadic-sim import-dataset --dataset annomi \
+  --input data/external/raw/AnnoMI-full.csv --output data/external/converted/annomi
+uv run dyadic-sim analyze-transcripts --sessions-dir data/external/converted/annomi \
+  --output data/results/external/annomi-transcripts.json
+```
+
+See [EXTERNAL_DATASETS.md](EXTERNAL_DATASETS.md) for verified releases, licenses,
+format mappings, validation and applicable assessment tools. External imports
+supply no invented symptom-injection ground truth.
+
 ## Analyse a batch
 
 `dyadic_sim/analysis/` compares injected conditions with controls within a

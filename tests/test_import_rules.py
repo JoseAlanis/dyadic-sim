@@ -1,6 +1,7 @@
 """Which layer of `dyadic_sim` may import which.
 
     core         nothing above it
+    importers    core
     generation   core
     scoring      core
     analysis     core, generation.utterance, scoring.transcript_parser
@@ -24,6 +25,7 @@ import dyadic_sim
 PACKAGE = Path(dyadic_sim.__file__).resolve().parent
 ALLOWED = {
     "core": ("dyadic_sim.core",),
+    "importers": ("dyadic_sim.core",),
     "generation": ("dyadic_sim.core",),
     "scoring": ("dyadic_sim.core",),
     "analysis": ("dyadic_sim.core", "dyadic_sim.generation.utterance",

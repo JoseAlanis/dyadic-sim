@@ -33,6 +33,15 @@ MUST_SHIP = [
     "dyadic_sim/_defaults/config/analysis_spec.example.yaml",
     "dyadic_sim/analysis/exemplars/pool_a.jsonl",
     "dyadic_sim/study_web/page/index.html",
+    "dyadic_sim/core/external_sessions.py",
+    "dyadic_sim/importers/runner.py",
+    "dyadic_sim/importers/cactus.py",
+    "dyadic_sim/importers/magnet.py",
+    "dyadic_sim/importers/graph2counsel.py",
+    "dyadic_sim/importers/annomi.py",
+    "dyadic_sim/cli/import_dataset.py",
+    "dyadic_sim/cli/analyze_transcripts.py",
+    "dyadic_sim/analysis/dialogue_metrics.py",
 ]
 # Local or generated files planted in the copy before building.
 PLANTED = [
@@ -41,6 +50,7 @@ PLANTED = [
     "config/priors/patient/cases/planted_no_complaint_sleep_problems_run_1.yaml",
     ".env",
     "data/sessions/session_planted/metadata.json",
+    "data/external/planted_dataset.json",
     "manuscript/notes.md",
 ]
 
