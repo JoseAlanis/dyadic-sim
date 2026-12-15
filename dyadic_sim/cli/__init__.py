@@ -13,6 +13,7 @@ import runpy
 import sys
 
 COMMANDS = {
+    "session-records": "dyadic_sim.cli.session_records",
     "run": "dyadic_sim.cli.run",
     "run-symptom-experiments": "dyadic_sim.cli.run_symptom_experiments",
     "run-graph-experiment": "dyadic_sim.cli.run_graph_experiment",

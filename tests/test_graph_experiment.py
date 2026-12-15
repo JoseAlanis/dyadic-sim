@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,7 +26,7 @@ from dyadic_sim.experiments.graph_profile.pipeline import (
     generate_profiles,
     source_units,
 )
-from dyadic_sim.generation.agents.base_agent import AgentResponse
+from dyadic_sim.generation.agents.base_agent import AgentResponse, BaseAgent
 from dyadic_sim.generation.priors.patient_prior import PatientPrior
 
 
@@ -369,11 +370,12 @@ def test_batch_writes_two_linked_sessions_and_resumes(tmp_path, monkeypatch):
         def preflight(self):
             pass
 
-    class StubAgent:
-        model = "mistral-nemo"
-
+    class StubAgent(BaseAgent):
         def complete(self, **kwargs):
             return AgentResponse(content="I am doing fine.", model=self.model)
+
+        def is_available(self):
+            return True
 
     profile = {key: "I am doing fine." for key in PROFILE_KEYS}
     graph = {"source_kind": "prior_plus_phq9", "processes": [], "nodes": [], "edges": []}
@@ -384,7 +386,7 @@ def test_batch_writes_two_linked_sessions_and_resumes(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "compare_round_trip", lambda *args: {"node_recall": None,
         "edge_recall": None, "profile_field_coverage": 1.0, "target_symptom_recovered": True})
     monkeypatch.setattr(runner, "render_svg", lambda graph, path: path.write_text("<svg/>"))
-    monkeypatch.setattr(dyad_mod, "build_agent", lambda *args: StubAgent())
+    monkeypatch.setattr(dyad_mod, "build_agent", lambda model, role: StubAgent(model, role))
     monkeypatch.setattr(session_mod, "SESSIONS_DIR", tmp_path / "sessions")
     output = tmp_path / "experiment"
     monkeypatch.setenv("GRAPH_MODEL_BASE_URL", "https://openrouter.ai/api/v1")
@@ -407,15 +409,19 @@ def test_batch_writes_two_linked_sessions_and_resumes(tmp_path, monkeypatch):
         assert len((Path(session_dir) / "transcript.jsonl").read_text().splitlines()) == 2
 
 
-class PromptRecorder:
+class PromptRecorder(BaseAgent):
     """Stub dialogue agent that keeps every system prompt it is sent."""
 
     def __init__(self, model, role):
-        self.model, self.role, self.system_prompts = model, role, []
+        super().__init__(model, role)
+        self.system_prompts = []
 
     def complete(self, system_prompt, messages, **kwargs):
         self.system_prompts.append(system_prompt)
         return AgentResponse(content=f"{self.role} {len(messages)}", model=self.model)
+
+    def is_available(self):
+        return True
 
 
 def _graph_session(tmp_path, turns):
@@ -453,19 +459,17 @@ def test_the_graph_runner_continues_its_session_with_the_profile_prompt(tmp_path
     assert meta["turn_count"] == 3
 
 
-def test_a_graph_session_is_not_continued_by_the_plain_cli(tmp_path, recorded, monkeypatch):
+def test_plain_cli_continues_recorded_graph_session_from_saved_inputs(tmp_path, recorded, monkeypatch):
     import dyadic_sim.cli.run as run_cli
 
     _graph_session(tmp_path, turns=1)
     session_dir = Path(runner.read_json(tmp_path / "run" / "session.json")["session_dir"])
-    before = {p.name: p.read_bytes() for p in sorted(session_dir.iterdir())}
-    monkeypatch.setattr(dyad_mod, "build_agent",
-                        lambda *args: pytest.fail("agent built for a session that must not continue"))
+    original_prompt = [agent for agent in recorded if agent.role == "patient"][-1].system_prompts[0]
     monkeypatch.setattr(sys, "argv", ["run.py", "--resume", str(session_dir),
                                       "--additional-turns", "2"])
+    run_cli.main()
 
-    with pytest.raises(SystemExit) as stop:
-        run_cli.main()
-
-    assert stop.value.code == 1
-    assert {p.name: p.read_bytes() for p in sorted(session_dir.iterdir())} == before
+    resumed_patient = [agent for agent in recorded if agent.role == "patient"][-1]
+    assert resumed_patient.system_prompts == [original_prompt, original_prompt]
+    assert runner.read_json(session_dir / "metadata.json")["turn_count"] == 3
+    assert [json.loads(line)["turn"] for line in (session_dir / "transcript.jsonl").read_text().splitlines()] == [1, 2, 3]

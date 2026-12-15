@@ -31,8 +31,9 @@ clinical tool.
 - **Record.** Each session is written to `data/sessions/<session_id>/`:
   `transcript.jsonl` (one row per turn: the patient line and the therapist
   reply), `metadata.json` (models, case, injected symptom levels, opening line,
-  `generation_version`) and a PDF transcript. A session can only be continued by
-  the generator version that started it.
+  `generation_version`), a PDF transcript, and a versioned `records/` call
+  journal containing rendered inputs and original model responses. A session
+  can only be continued by the generator version that started it.
 
 ## Install
 
@@ -71,6 +72,92 @@ uv run python run_symptom_experiments.py --therapist mistral-nemo --patient mist
 Batch sessions are named `<prefix>_<case>_<symptom>_run_<n>`, which is how the
 analysis tools group them. `--symptoms`, `--frequency`, `--start-run`,
 `--no-control` and `--control-only` are described in `--help`.
+
+## Record, replay, verify, and resume
+
+New sessions automatically record every patient and therapist request. The
+existing generation commands and experiment runners use the same pipeline.
+
+```bash
+# Generate with an optional output directory and sampling settings.
+uv run dyadic-sim run --therapist mistral-nemo --patient mistral-nemo \
+  --case no_complaint --orientation cbt --turns 3 \
+  --output-dir data/sessions --temperature 0.7 --max-tokens 300
+
+# Inspect the expanded, exact provider inputs and raw responses, offline.
+uv run dyadic-sim session-records data/sessions/<session_id> --mode inspect
+
+# Reconstruct chronological speech from stored responses, with no LLM calls.
+uv run dyadic-sim session-records data/sessions/<session_id> --mode replay
+
+# Send the original inputs again using locally configured provider credentials.
+uv run dyadic-sim session-records data/sessions/<session_id> --mode verify
+
+# Continue from saved state; the directory can have any configured parent.
+uv run dyadic-sim run --resume data/sessions/<session_id> --additional-turns 2
+```
+
+Replace `<session_id>` with the saved session identifier. Inspection and replay
+explicitly print session content. Normal generation prints progress only; add
+`--show-transcript` to print speech. Verification reports call order, turn,
+role, and an exact-text `matches` flag, without printing responses. It exits 0
+when all completed calls match, 1 for differences, and 2 for invalid records.
+Pending calls have no original response and are excluded from verification.
+Each verification call uses its original recorded history, even when an
+earlier verification response differs. Verification leaves all records intact.
+
+`records/manifest.json` uses `schema_version: 1`. It stores the original session
+identity and metadata, generation version, opening, rendered system prompts,
+provider/model identifiers, history window, and sampling settings. System
+prompts are saved once with SHA-256 references. Ordered `call_000001.json`,
+`call_000002.json`, etc. store the turn, agent role, request, request hash,
+response and response hash, token usage, and timestamps. Histories remain
+explicit to preserve the exact message roles, ordering, whitespace, and empty
+messages supplied to the model. Hashes use canonical JSON (sorted object keys;
+array ordering and string contents are preserved). Inspection expands prompt
+references into the exact payload passed to the provider SDK. Raw responses
+retain whitespace; replay uses the existing speech-cleaning contract.
+
+A request is committed before contacting the model; its response is committed
+before starting the next call. JSON and transcript writes use a flushed
+temporary file followed by atomic replacement. Loading validates schemas,
+hashes, call order, history against preceding responses, metadata, and
+transcript consistency. A missing transcript suffix can be recovered from
+completed call pairs. Contradictory, corrupted, or missing call records fail
+validation rather than silently regenerating completed work.
+
+Resume uses the saved system prompts, model/provider, settings, and history
+window, so it needs neither the original case files nor a supplied graph
+profile. New sampling arguments are ignored after settings have been saved.
+`--additional-turns` counts new complete patient/therapist pairs after recovery;
+a saved patient response in an unfinished pair is reused. Fully completed pairs
+awaiting a transcript write are recovered before counting additional turns.
+An interrupted request with no saved response is retried using its stored
+payload. If a provider completed a request but its response never reached the
+journal, that request may run again; the provider cannot be assumed to offer
+exactly-once execution. Use one writer per session.
+
+`--seed` is optional for OpenAI/Ollama and is rejected for Anthropic. A seed does
+not guarantee identical output: model aliases, server versions, hardware, and
+provider sampling can change results. Endpoints, SDK credentials, headers,
+and environment configuration are excluded from records. Credential guards
+reject recognized credential fields and configured secrets accidentally placed
+in record content. Records still contain the complete simulation inputs and
+speech, so keep them private. Default data directories and generated
+`session_*/` folders are ignored by Git, including under custom output parents.
+All references inside the journal are relative to its session directory.
+
+Legacy transcripts remain readable through `resume_session()`. Compatible
+legacy sessions retain their original prior-supply checks on first continuation;
+recording starts at that point. Their earlier turns are included as baseline
+history, but their original LLM requests cannot be recovered retroactively.
+
+For Python callers, `SessionRecords.load(session_dir).replay()` is offline;
+`.request(call)` expands a stored payload, and `.verify(factory)` re-runs inputs
+with a `(model, role, provider) -> BaseAgent` factory. `Dyad(...,
+sessions_dir=...).run(...)` records automatically. Custom agents should inherit
+`BaseAgent`; those with additional request behavior should implement
+`complete_request()` so the recorded payload is sent unchanged.
 
 ## Add a patient case
 
