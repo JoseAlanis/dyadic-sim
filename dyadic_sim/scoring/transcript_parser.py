@@ -7,6 +7,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+from dyadic_sim.core.external_sessions import (
+    external_utterances,
+    validate_external_session,
+)
 from dyadic_sim.generation.opening import V1_OPENING
 from dyadic_sim.scoring.config import PHQ_SYMPTOM_LABELS
 from dyadic_sim.scoring.types import SessionSource, TurnPair
@@ -61,6 +65,8 @@ def load_session_source(path: str | Path) -> SessionSource:
     if not transcript:
         raise ValueError(f"Transcript contains no turns: {transcript_path}")
 
+    if metadata.get("source_kind") == "external":
+        validate_external_session(metadata, transcript)
     metadata.setdefault("session_id", session_dir.name)
     return SessionSource(session_dir=session_dir, metadata=metadata, transcript=transcript)
 
@@ -84,7 +90,10 @@ def build_turn_pairs(
     source: SessionSource,
     legacy_prompt_fallback: str | None = V1_OPENING,
 ) -> list[TurnPair]:
-    """Pair each patient row with the therapist message from the previous row."""
+    """Pair patient speech with preceding therapist context for either schema."""
+
+    if source.metadata.get("source_kind") == "external":
+        return _external_turn_pairs(source)
 
     rows = source.transcript
     initial_prompt = source.metadata.get("initial_patient_prompt")
@@ -145,7 +154,35 @@ def build_turn_pairs(
     return pairs
 
 
+def _external_turn_pairs(source: SessionSource) -> list[TurnPair]:
+    """Use the nearest preceding counselor speech, never a generated opener.
+
+    Consecutive speakers remain separate. Repeated human speech is legitimate,
+    so the generated-session echo exclusion is deliberately not applied here.
+    """
+    pairs = []
+    therapist = ""
+    prior_therapist = None
+    prior_patient = None
+    for item in external_utterances(source.metadata, source.transcript):
+        if item["speaker"] == "therapist":
+            therapist = item["text"]
+            continue
+        patient = item["text"]
+        pairs.append(TurnPair(
+            turn_index=item["turn"], therapist_text=therapist, patient_text=patient,
+            earlier_therapist_text=prior_therapist, earlier_patient_text=prior_patient,
+            context_source="external_preceding_therapist" if therapist else "missing_external_context",
+            context_synthesized=False, valid=bool(therapist),
+            exclusion_reason=None if therapist else "missing_preceding_therapist_text",
+        ))
+        prior_therapist, prior_patient = therapist or None, patient
+    return pairs
+
+
 def load_prior_levels(metadata: dict[str, Any]) -> tuple[dict[str, str], str]:
+    if metadata.get("source_kind") == "external":
+        return {}, "unavailable_external"
     raw = metadata.get("patient_symptom_levels")
     if isinstance(raw, dict):
         return ({str(key): str(value) for key, value in raw.items()}, "metadata_raw")

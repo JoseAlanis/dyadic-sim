@@ -78,7 +78,8 @@ class SymptomScoringPipeline:
         aggregates = aggregate_topics(turn_results, self.instrument)
         phq_results = project_to_phq(aggregates, self.instrument)
         prior_levels, prior_source = load_prior_levels(source.metadata)
-        comparison = compare_prior_expression_prediction(
+        external = source.metadata.get("source_kind") == "external"
+        comparison = None if external else compare_prior_expression_prediction(
             prior_levels,
             prior_source,
             pairs,
@@ -96,6 +97,8 @@ class SymptomScoringPipeline:
             warnings.append(
                 "The initial prompt for at least one turn was reconstructed for a legacy session."
             )
+        if external:
+            warnings.append("External transcript: no injection ground truth or prior comparison is available.")
         if prior_source in {"case_name_inferred_incomplete", "unavailable"}:
             warnings.append(f"Patient prior levels are incomplete ({prior_source}).")
         if self.config.model_revision is None:
@@ -107,10 +110,13 @@ class SymptomScoringPipeline:
             )
 
         return {
+            **({"source_kind": "external", "source_dataset": source.metadata["source_dataset"],
+                "origin": source.metadata["origin"], "source_session_id": source.metadata["source_session_id"],
+                "source_provenance": source.metadata["provenance"]} if external else {}),
             "schema_version": "2.0",
             "patient_id": source.metadata.get("patient_id"),
             "session_id": source.metadata.get("session_id", source.session_dir.name),
-            "source_path": str(source.session_dir),
+            "source_path": None if external else str(source.session_dir),
             "source_language": source.metadata.get(
                 "conversation_language", self.config.source_language
             ),

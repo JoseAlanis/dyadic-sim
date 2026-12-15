@@ -18,6 +18,7 @@ import os
 import re
 
 from dyadic_sim.core import paths
+from dyadic_sim.core.external_sessions import external_utterances
 from dyadic_sim.generation.utterance import clean_utterance
 
 
@@ -101,6 +102,13 @@ def patient_turns(session_dir: str, clean: bool = False) -> list[tuple[int, str]
     path = os.path.join(session_dir, "transcript.jsonl")
     with open(path) as handle:
         tx = [json.loads(l) for l in handle if l.strip()]
+    metadata_path = os.path.join(session_dir, "metadata.json")
+    if os.path.exists(metadata_path):
+        with open(metadata_path, encoding="utf-8") as handle:
+            metadata = json.load(handle)
+        if metadata.get("source_kind") == "external":
+            return [(u["turn"], clean_utterance(u["text"]) if clean else u["text"])
+                    for u in external_utterances(metadata, tx) if u["speaker"] == "patient"]
     turns = []
     for i, t in enumerate(tx):
         p = (t.get("patient_text") or "").strip()
@@ -247,17 +255,7 @@ def patient_text(session_dir: str, clean: bool = False) -> str:
     descriptions being read as psychomotor symptoms. Off by default so that a
     result computed on raw text stays reproducible; turn it on for new runs.
     """
-    path = os.path.join(session_dir, "transcript.jsonl")
-    with open(path) as handle:
-        tx = [json.loads(l) for l in handle if l.strip()]
-    chunks = []
-    for i, t in enumerate(tx):
-        p = (t.get("patient_text") or "").strip()
-        if i > 0 and p and p == (tx[i - 1].get("therapist_text") or "").strip():
-            continue
-        if p:
-            chunks.append(clean_utterance(p) if clean else p)
-    return " ".join(chunks)
+    return " ".join(text for _, text in patient_turns(session_dir, clean=clean))
 
 
 # --------------------------------------------------------------------------
