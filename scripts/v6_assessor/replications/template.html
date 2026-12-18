@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>V6 · Symptom expression</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4f6;color:#122f43;font:16px/1.5 Lato,system-ui,sans-serif}
+main{width:min(1480px,96%);margin:18px auto 60px} header,nav,.tools,.filters,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}
+.small{color:#006d65;font-size:12px;font-weight:800;letter-spacing:1.6px}h1{font-size:clamp(23px,2.1vw,34px);line-height:1.17;margin:5px 0 7px;letter-spacing:-.7px}p,footer{color:#476075;margin:5px 0}
+button,select,a{font:inherit;font-weight:650;font-size:15px;cursor:pointer;color:#15394a;border:1px solid #c7d4da;background:white;border-radius:7px;padding:8px 13px;text-decoration:none;max-width:100%}button.active,a{background:#086e67;color:#fff;border-color:#086e67}button:hover,select:hover{border-color:#08756d}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #ffac44}section{margin:16px 0;background:white;box-shadow:0 2px 6px #1736490e;border:1px solid #d5e0e6;border-radius:12px;overflow:hidden}#chart{display:block;width:100%;height:auto}.tools{padding:11px 16px;border-bottom:1px solid #e0eaef}.tools select{flex:auto;min-width:120px}.tools span{font-variant-numeric:tabular-nums;color:#577082}footer{font-size:14px}.filters{padding:16px 0}label{font-weight:bold;font-size:13px;color:#42596b}label select{display:block;margin-top:3px}#audit{padding:18px 24px}#summary{padding:12px;background:#edf7f6;color:#065d56;font-weight:700;border-radius:6px}table{border-collapse:collapse;font-size:15px;width:100%}td,th{text-align:left;padding:13px 10px;border-bottom:1px solid #e4ecf1;vertical-align:top}th{white-space:nowrap;color:#4a6276;font-size:13px}td:nth-child(4){min-width:260px}td:first-child{min-width:160px}td small{font-size:11px;color:#516c7c;display:block}td b{color:#06695e}td p{margin:0 0 5px}#info{margin:8px 0;font-size:14px}.overflow{overflow:auto}#chart.zoom{width:175%;max-width:none}nav button{padding:10px 20px}button:disabled{opacity:.5;cursor:default}
+@media(max-width:750px){.tools select{order:-1;width:100%}#audit{padding:12px}nav button{font-size:14px}header{gap:4px}.tools{gap:8px}.tools button,.tools a{padding:6px 8px}main{width:96%}}
+</style></head>
+<body><main><header><div><div class="small">DYADIC SIM &nbsp; / &nbsp; GENERATOR V6</div><h1>Symptom expression across 540 sessions</h1><p>Three model pairings &nbsp;·&nbsp; Nine targets &nbsp;·&nbsp; Two levels &nbsp;·&nbsp; Ten runs per condition</p></div><nav><button id="showfig" class="active">Figures</button><button id="showdata">Inspect matches</button></nav></header>
+<section id="gallery"><div class="tools"><button id="prev" aria-label="Previous figure">←</button><button id="next" aria-label="Next figure">→</button><span id="num"></span><select id="picker" aria-label="Choose a figure"></select><button id="zoom">Enlarge</button><a id="save">Save PNG</a></div><div class="overflow"><img id="chart" alt=""></div></section>
+<section id="audit" hidden><div class="small">PATIENT SPEECH &nbsp; / &nbsp; PHQ-9 VOCABULARY</div>
+<p id="info">Select a group to review its matched excerpts. Level 0 sessions use the planned target for comparison. Missing wording can reflect paraphrasing.</p>
+<div class="filters"><label>Patient / therapist<select id="pair"><option value="qwen">Qwen / Mistral</option><option value="mistral">Mistral / Mistral</option><option value="llama">Llama / Llama</option></select></label>
+<label>Assigned target<select id="target"></select></label>
+<label>Frequency<select id="lvl"><option value="3">3 · Nearly every day</option><option value="0">0 · Not at all</option></select></label>
+<label>Phrase “nearly every day”<select id="phrase"><option value="all">Any</option><option value="yes">Present</option><option value="no">Absent</option></select></label></div>
+<div id="summary" aria-live="polite"></div><div class="overflow"><table><thead><tr><th>Run and session</th><th>First match</th><th>First exact phrase</th><th>Matched patient language</th></tr></thead><tbody id="results"></tbody></table></div></section>
+<footer><span id="note">These measures describe generated speech. They cannot establish clinical accuracy.</span><span>18 Dec 2026 &nbsp;·&nbsp; Offline viewer</span></footer>
+</main><script>
+const pages=/*PAGES*/, rows=/*DATA*/, by=id=>document.getElementById(id);
+const labels=['Loss of interest','Low mood','Sleep problems','Low energy','Appetite change','Guilt or failure','Poor focus','Motor change','Thoughts of death or self-harm'];
+let idx=0;
+pages.forEach((p,i)=>by('picker').add(new Option(p.name.slice(0,2)+'  ·  '+p.title,i)));
+labels.forEach((p,i)=>by('target').add(new Option(p,i)));by('target').value='2';
+function display(i){
+ idx=Math.max(0,Math.min(pages.length-1,i));const p=pages[idx];
+ by('picker').value=idx;by('chart').src=p.src;by('chart').alt=p.title+' '+p.desc;
+ by('save').href=p.src;by('save').download=p.name+'.png';by('prev').disabled=!idx;by('next').disabled=idx===pages.length-1;
+ by('num').textContent=(idx+1)+' / '+pages.length;by('note').textContent=idx===12?'Separate pilot with DeepSeek ratings. The 540 new sessions have no saved DeepSeek item ratings.':'These measures describe generated speech. They cannot establish clinical accuracy.';
+}
+function tab(audit){
+ by('gallery').hidden=audit;by('audit').hidden=!audit;by('showfig').classList.toggle('active',!audit);by('showdata').classList.toggle('active',audit);
+ if(audit){by('note').textContent='The phrase and target can appear on different turns. Only the first occurrence of each is numbered.';filter()}else display(idx)
+}
+by('showdata').onclick=()=>tab(true);by('showfig').onclick=()=>tab(false);
+by('prev').onclick=()=>display(idx-1);by('next').onclick=()=>display(idx+1);by('picker').onchange=e=>display(+e.target.value);
+by('zoom').onclick=()=>{by('zoom').textContent=by('chart').classList.toggle('zoom')?'Fit width':'Enlarge'};
+document.addEventListener('keydown',e=>{if(!by('gallery').hidden&&e.target.tagName!=='SELECT'){if(e.key==='ArrowRight')display(idx+1);if(e.key==='ArrowLeft')display(idx-1)}});
+function filter(){
+ const f=by('phrase').value;
+ const subset=rows.filter(r=>r.pair===by('pair').value&&r.target==by('target').value&&r.level==by('lvl').value&&(f==='all'||(f==='yes')===!!r.phrase)).sort((a,b)=>a.rep-b.rep);
+ by('summary').textContent=subset.length?subset.filter(r=>r.first).length+' of '+subset.length+' sessions matched the target    ·    '+subset.filter(r=>r.phrase).length+' used the exact phrase':'No sessions meet these filters.';
+ const body=by('results');body.replaceChildren();
+ for(const r of subset){
+ const tr=body.insertRow(),cell=tr.insertCell();cell.textContent='Run '+r.rep;
+ const small=document.createElement('small');small.textContent=r.sid;cell.appendChild(small);
+ for(const t of [r.first,r.phrase])tr.insertCell().textContent=t?'Turn '+t:'—';
+ const ev=tr.insertCell();if(!r.first)ev.textContent='No target match';
+ for(const [t,m,s] of r.evidence){const p=document.createElement('p'),b=document.createElement('b');b.textContent='Turn '+t+' · '+m+'   ';p.append(b,document.createTextNode('— '+s));ev.append(p)}
+ }}
+for(const input of document.querySelectorAll('.filters select'))input.onchange=filter;
+display(0);
+</script></body></html>
