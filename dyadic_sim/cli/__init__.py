@@ -23,6 +23,8 @@ COMMANDS = {
     "train-dialogue-madrs": "dyadic_sim.cli.train_dialogue_madrs",
     "evaluate-dialogue-madrs": "dyadic_sim.cli.evaluate_dialogue_madrs",
     "infer-dialogue-madrs": "dyadic_sim.cli.infer_dialogue_madrs",
+    "rubric-judge": "dyadic_sim.cli.rubric_judge",
+    "evaluate-rubric-judge": "dyadic_sim.cli.evaluate_rubric_judge",
     "naive-prevalence": "dyadic_sim.analysis.naive_prevalence",
     "symptom-embed": "dyadic_sim.analysis.symptom_embed",
     "symptom-embed-robust": "dyadic_sim.analysis.symptom_embed_robust",

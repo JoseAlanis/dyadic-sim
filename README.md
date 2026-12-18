@@ -107,6 +107,8 @@ README).
 - `GRAPH_EXPERIMENT.md`: graph-first PHQ-9 round trip (process graph, intake
   profile, session voiced from the profile, reconstruction).
 - `DIALOGUE_MADRS.md`: fine-tuning MADRS-BERT on patient-only dialogue.
+- `RUBRIC_JUDGE.md`: LLM rubric judge rating MADRS, GAD-7 and OASIS items
+  from transcripts, with a synthetic dose-response/specificity evaluation.
 
 ## Tests
 
